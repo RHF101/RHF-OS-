@@ -1,0 +1,8 @@
+{
+  "_note": "null = BELUM DIISI. Isi lewat scripts/set-rootfs.sh. Jangan diisi tebakan.",
+  "rootfs_url": null,
+  "rootfs_sha256": null,
+  "rootfs_provenance": "belum diisi",
+  "proot_no_seccomp": true,
+  "proot_no_seccomp_provenance": "asumsi: umum dipakai di Termux pada Android 10+, belum diverifikasi di perangkat ini"
+}
