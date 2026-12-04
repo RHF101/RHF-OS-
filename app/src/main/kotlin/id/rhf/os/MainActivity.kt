@@ -24,6 +24,7 @@ import id.rhf.os.linux.Bootstrap
 import id.rhf.os.linux.InstallHub
 import id.rhf.os.linux.LinuxConfig
 import id.rhf.os.linux.LinuxState
+import id.rhf.os.linux.RootfsDiagPrompt
 import id.rhf.os.linux.StoragePrompt
 import id.rhf.os.linux.SupportPrompt
 import id.rhf.os.services.RhfService
@@ -40,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var installButton: Button
     private lateinit var storageButton: Button
     private lateinit var supportButton: Button
+    private lateinit var diagButton: Button
     private lateinit var bar: ProgressBar
 
     private var config: LinuxConfig? = null
@@ -87,6 +89,7 @@ class MainActivity : Activity() {
                 installButton.visibility = View.GONE
                 storageButton.visibility = View.GONE
                 supportButton.visibility = View.GONE
+                diagButton.visibility = View.GONE
                 input.isEnabled = false
                 setStatus("Terkunci. Belum tersedia:\n" + st.missing.joinToString("\n") { "  - $it" })
             }
@@ -96,6 +99,7 @@ class MainActivity : Activity() {
                 installButton.isEnabled = true
                 storageButton.visibility = View.VISIBLE
                 supportButton.visibility = View.VISIBLE
+                diagButton.visibility = View.GONE
                 installButton.text = if (b.resumable()) "Lanjutkan pasang Kali Linux" else "Pasang Kali Linux"
                 input.isEnabled = false
                 if (InstallHub.hasHistory()) {
@@ -109,6 +113,7 @@ class MainActivity : Activity() {
                 installButton.visibility = View.GONE
                 storageButton.visibility = View.GONE
                 supportButton.visibility = View.GONE
+                diagButton.visibility = View.VISIBLE
                 input.isEnabled = true
                 InstallHub.clear()
                 setStatus("")
@@ -235,6 +240,7 @@ class MainActivity : Activity() {
         installButton = button("Pasang Kali Linux") { StoragePrompt.show(this) { startInstall() } }.apply { visibility = View.GONE }
         storageButton = button("Atur penyimpanan") { StoragePrompt.show(this) { refreshState() } }.apply { visibility = View.GONE }
         supportButton = button("Cek dukungan") { SupportPrompt.show(this) { refreshState() } }.apply { visibility = View.GONE }
+        diagButton = button("Diagnosa rootfs") { RootfsDiagPrompt.show(this) }.apply { visibility = View.GONE }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
@@ -276,6 +282,7 @@ class MainActivity : Activity() {
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(storageButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(supportButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(diagButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(installButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
