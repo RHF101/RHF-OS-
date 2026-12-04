@@ -8,6 +8,7 @@ data class StorageCandidate(val root: File, val kind: StorageKind, val label: St
 object StorageSettings {
     private const val PREFS = "rhf_storage"
     private const val KEY_ROOT = "data_root"
+    private const val KEY_VARIANT = "proot_variant"
 
     /** Murni: path tersimpan hanya dipakai bila masih salah satu kandidat; selain itu default. */
     fun resolve(saved: String?, candidates: List<File>, default: File): File {
@@ -47,6 +48,15 @@ object StorageSettings {
     }
 
     fun dataBase(ctx: Context): File = File(selectedRoot(ctx), "linux")
+
+    fun variant(ctx: Context): ProotVariant =
+        ProotVariants.byId(
+            ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_VARIANT, null),
+        )
+
+    fun saveVariant(ctx: Context, id: String): Boolean =
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_VARIANT, id).commit()
 
     fun save(ctx: Context, root: File): Boolean =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

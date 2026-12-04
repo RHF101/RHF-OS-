@@ -8,21 +8,27 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/**
- * usable = rootfs bisa ditaruh di sini: tulis, symlink, dan proot bisa DIMULAI dari sini.
- * Kode keluar proot hanya informasi (belum diketahui apakah `--version` keluar 0 di perangkat ini).
- */
-data class ProbeResult(val usable: Boolean, val freeBytes: Long?, val lines: List<String>)
+data class ProbeResult(
+    val usable: Boolean,
+    val freeBytes: Long?,
+    val lines: List<String>,
+    val variant: String? = null,
+)
 
 object StorageProbe {
     private const val EXEC_TIMEOUT_S = 8L
-    private const val MODE_755 = 493
+    private const val MAX_OUTPUT = 400
+
+    private class RunOutcome(val started: Boolean, val message: String)
+
+    private class ExecOutcome(val variant: String?, val lines: List<String>)
 
     fun run(ctx: Context, root: File): ProbeResult {
         val dir = File(root, "linux-probe")
         val lines = ArrayList<String>()
         var usable = false
         var free: Long? = null
+        var variant: String? = null
         try {
             SafeDelete.recursive(dir)
             if (!dir.mkdirs() && !dir.isDirectory) return ProbeResult(false, null, listOf("✘ folder tidak bisa dibuat"))
@@ -43,9 +49,10 @@ object StorageProbe {
             } catch (e: ErrnoException) {
                 "• hardlink tidak ada (saat ekstrak disalin)"
             }
-            val (started, extra) = execProbe(ctx, dir)
-            lines += extra
-            usable = started
+            val exec = execProbe(ctx, dir)
+            lines += exec.lines
+            variant = exec.variant
+            usable = variant != null
         } catch (e: Exception) {
             lines += "✘ ${e.message ?: e.javaClass.simpleName}"
             usable = false
@@ -53,48 +60,45 @@ object StorageProbe {
             try {
                 SafeDelete.recursive(dir)
             } catch (e: Exception) {
-                // sisa folder uji tidak mengubah hasil
             }
         }
-        return ProbeResult(usable, free, lines)
+        return ProbeResult(usable, free, lines, variant)
     }
 
-    /** Pair(bisa dimulai, keterangan). Dua lingkungan: milik app (seperti sesi) dan bersih (seperti `env -i` di Termux). */
-    private fun execProbe(ctx: Context, dir: File): Pair<Boolean, List<String>> {
+    private fun execProbe(ctx: Context, dir: File): ExecOutcome {
         val names = ctx.assets.list("proot")?.toList().orEmpty()
-        if ("proot" !in names) return true to listOf("• uji proot dilewati (assets/proot kosong)")
-        val pd = File(dir, "proot")
-        pd.mkdirs()
-        for (n in names) {
-            val d = File(pd, n)
-            ctx.assets.open("proot/$n").use { i -> d.outputStream().use { o -> i.copyTo(o) } }
-            Os.chmod(d.path, MODE_755)
+        if ("proot" !in names) return ExecOutcome(ProotVariants.ALL.first().id, listOf("• uji proot dilewati (assets/proot kosong)"))
+        val lines = ArrayList<String>()
+        var chosen: String? = null
+        for (v in ProotVariants.available(ctx)) {
+            val pd = File(dir, "proot-${v.id}")
+            SafeDelete.recursive(pd)
+            ProotVariants.install(ctx, pd, v)
+            val r = runProot(pd, dir, v.label)
+            lines += r.message
+            if (chosen == null && r.started) chosen = v.id
         }
-        val app = runProot(pd, dir, "lingkungan app", false)
-        val clean = runProot(pd, dir, "lingkungan bersih", true)
-        return app.first to listOf(app.second, clean.second)
+        return ExecOutcome(chosen, lines)
     }
 
-    private fun runProot(pd: File, dir: File, label: String, clean: Boolean): Pair<Boolean, String> {
+    private fun runProot(pd: File, dir: File, label: String): RunOutcome {
         val pb = ProcessBuilder(File(pd, "proot").path, "--version").redirectErrorStream(true).directory(dir)
-        if (clean) pb.environment().clear()
         pb.environment()["LD_LIBRARY_PATH"] = pd.path
         val p = try {
             pb.start()
         } catch (e: IOException) {
-            return false to "✘ proot ($label) tidak bisa dijalankan: ${e.message}"
+            return RunOutcome(false, "✘ $label: tidak bisa dijalankan (${ProbeText.short(e.message.orEmpty())})")
         }
         if (!p.waitFor(EXEC_TIMEOUT_S, TimeUnit.SECONDS)) {
             p.destroy()
-            return true to "• proot ($label) tidak selesai dalam ${EXEC_TIMEOUT_S}s"
+            return RunOutcome(true, "• $label: tidak selesai dalam ${EXEC_TIMEOUT_S}s")
         }
-        val out = p.inputStream.bufferedReader().use { it.readText() }.trim().take(300)
+        val out = p.inputStream.bufferedReader().use { it.readText() }.trim().take(MAX_OUTPUT)
         val code = p.exitValue()
-        val msg = if (code == 0) {
-            "✔ proot ($label): ${out.lineSequence().firstOrNull().orEmpty()}"
-        } else {
-            "✘ proot ($label) kode $code: $out"
+        return when {
+            ProbeText.linkFailed(out) -> RunOutcome(false, "✘ $label: ${ProbeText.short(out)}")
+            code == 0 -> RunOutcome(true, "✔ $label: ${ProbeText.short(out)}")
+            else -> RunOutcome(true, "• $label: kode $code, ${ProbeText.short(out)}")
         }
-        return true to msg
     }
 }

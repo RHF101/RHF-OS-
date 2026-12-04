@@ -41,7 +41,7 @@ object StoragePrompt {
         }
     }
 
-    private fun describe(c: StorageCandidate, r: ProbeResult): String = buildString {
+    fun describe(c: StorageCandidate, r: ProbeResult): String = buildString {
         append(if (r.usable) "✔ " else "✘ ").append(c.label).append('\n')
         val free = r.freeBytes
         append("sisa ").append(if (free == null) "tidak terbaca" else formatBytes(free))
@@ -63,10 +63,14 @@ object StoragePrompt {
             .setTitle("Simpan data Linux di mana?")
             .setSingleChoiceItems(items, picked) { _, which -> picked = which }
             .setPositiveButton("Pakai dan lanjut") { _, _ ->
+                val runnable = results.firstOrNull()?.variant
                 if (!results[picked].usable) {
                     Toast.makeText(activity, "Lokasi ini tidak lolos uji, pilih yang lain.", Toast.LENGTH_LONG).show()
                     dialog(activity, cands, results, onProceed)
-                } else if (!StorageSettings.save(app, cands[picked].root)) {
+                } else if (runnable == null) {
+                    Toast.makeText(activity, "proot belum bisa jalan dari tempat app terpasang.", Toast.LENGTH_LONG).show()
+                    dialog(activity, cands, results, onProceed)
+                } else if (!StorageSettings.save(app, cands[picked].root) || !StorageSettings.saveVariant(app, runnable)) {
                     Toast.makeText(activity, "Gagal menyimpan pilihan.", Toast.LENGTH_LONG).show()
                 } else {
                     onProceed()

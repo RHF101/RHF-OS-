@@ -103,12 +103,7 @@ class Bootstrap(
 
     private fun installProot() {
         paths.prootDir.deleteRecursively()
-        paths.prootDir.mkdirs()
-        for (name in ctx.assets.list("proot").orEmpty()) {
-            val dest = File(paths.prootDir, name)
-            ctx.assets.open("proot/$name").use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
-            Os.chmod(dest.path, MODE_755)
-        }
+        ProotVariants.install(ctx, paths.prootDir, StorageSettings.variant(ctx))
     }
 
     // ---- unduh yang bisa dilanjutkan ----

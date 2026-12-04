@@ -25,6 +25,7 @@ import id.rhf.os.linux.InstallHub
 import id.rhf.os.linux.LinuxConfig
 import id.rhf.os.linux.LinuxState
 import id.rhf.os.linux.StoragePrompt
+import id.rhf.os.linux.SupportPrompt
 import id.rhf.os.services.RhfService
 import id.rhf.os.terminal.SessionHub
 import id.rhf.os.terminal.TerminalSession
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var tabs: LinearLayout
     private lateinit var installButton: Button
     private lateinit var storageButton: Button
+    private lateinit var supportButton: Button
     private lateinit var bar: ProgressBar
 
     private var config: LinuxConfig? = null
@@ -84,6 +86,7 @@ class MainActivity : Activity() {
                 bar.visibility = View.GONE
                 installButton.visibility = View.GONE
                 storageButton.visibility = View.GONE
+                supportButton.visibility = View.GONE
                 input.isEnabled = false
                 setStatus("Terkunci. Belum tersedia:\n" + st.missing.joinToString("\n") { "  - $it" })
             }
@@ -92,6 +95,7 @@ class MainActivity : Activity() {
                 installButton.visibility = View.VISIBLE
                 installButton.isEnabled = true
                 storageButton.visibility = View.VISIBLE
+                supportButton.visibility = View.VISIBLE
                 installButton.text = if (b.resumable()) "Lanjutkan pasang Kali Linux" else "Pasang Kali Linux"
                 input.isEnabled = false
                 if (InstallHub.hasHistory()) {
@@ -104,6 +108,7 @@ class MainActivity : Activity() {
                 bar.visibility = View.GONE
                 installButton.visibility = View.GONE
                 storageButton.visibility = View.GONE
+                supportButton.visibility = View.GONE
                 input.isEnabled = true
                 InstallHub.clear()
                 setStatus("")
@@ -152,6 +157,7 @@ class MainActivity : Activity() {
         if (pct != null) bar.progress = pct
         if (running) installButton.visibility = View.VISIBLE
         if (running) storageButton.visibility = View.GONE
+        if (running) supportButton.visibility = View.GONE
         installButton.isEnabled = !running
     }
 
@@ -228,6 +234,7 @@ class MainActivity : Activity() {
         }
         installButton = button("Pasang Kali Linux") { StoragePrompt.show(this) { startInstall() } }.apply { visibility = View.GONE }
         storageButton = button("Atur penyimpanan") { StoragePrompt.show(this) { refreshState() } }.apply { visibility = View.GONE }
+        supportButton = button("Cek dukungan") { SupportPrompt.show(this) { refreshState() } }.apply { visibility = View.GONE }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
@@ -268,6 +275,7 @@ class MainActivity : Activity() {
         root.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(storageButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(supportButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(installButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
