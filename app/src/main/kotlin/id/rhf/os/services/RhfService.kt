@@ -84,7 +84,7 @@ class RhfService : Service() {
                     cfg,
                     log = { InstallHub.log(it) },
                     onProgress = { p ->
-                        InstallHub.setProgress(p)
+                        InstallHub.report(p)
                         notifyProgress(p)
                     },
                     isCancelled = { InstallHub.cancelled },

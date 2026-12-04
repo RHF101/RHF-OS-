@@ -35,7 +35,7 @@ object InstallHub {
         onUpdate?.invoke()
     }
 
-    fun setProgress(p: InstallProgress) {
+    fun report(p: InstallProgress) {
         progress = p
         onUpdate?.invoke()
     }
