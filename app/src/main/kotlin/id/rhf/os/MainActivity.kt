@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var tabs: LinearLayout
     private lateinit var installButton: Button
+    private lateinit var storageButton: Button
     private lateinit var bar: ProgressBar
 
     private var config: LinuxConfig? = null
@@ -82,6 +83,7 @@ class MainActivity : Activity() {
             is LinuxState.Gated -> {
                 bar.visibility = View.GONE
                 installButton.visibility = View.GONE
+                storageButton.visibility = View.GONE
                 input.isEnabled = false
                 setStatus("Terkunci. Belum tersedia:\n" + st.missing.joinToString("\n") { "  - $it" })
             }
@@ -89,6 +91,7 @@ class MainActivity : Activity() {
                 bar.visibility = View.GONE
                 installButton.visibility = View.VISIBLE
                 installButton.isEnabled = true
+                storageButton.visibility = View.VISIBLE
                 installButton.text = if (b.resumable()) "Lanjutkan pasang Kali Linux" else "Pasang Kali Linux"
                 input.isEnabled = false
                 if (InstallHub.hasHistory()) {
@@ -100,6 +103,7 @@ class MainActivity : Activity() {
             LinuxState.Ready -> {
                 bar.visibility = View.GONE
                 installButton.visibility = View.GONE
+                storageButton.visibility = View.GONE
                 input.isEnabled = true
                 InstallHub.clear()
                 setStatus("")
@@ -147,6 +151,7 @@ class MainActivity : Activity() {
         bar.isIndeterminate = pct == null
         if (pct != null) bar.progress = pct
         if (running) installButton.visibility = View.VISIBLE
+        if (running) storageButton.visibility = View.GONE
         installButton.isEnabled = !running
     }
 
@@ -222,6 +227,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         installButton = button("Pasang Kali Linux") { StoragePrompt.show(this) { startInstall() } }.apply { visibility = View.GONE }
+        storageButton = button("Atur penyimpanan") { StoragePrompt.show(this) { refreshState() } }.apply { visibility = View.GONE }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
@@ -261,6 +267,7 @@ class MainActivity : Activity() {
         }
         root.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(storageButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(installButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
