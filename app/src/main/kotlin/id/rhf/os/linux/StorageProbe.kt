@@ -43,8 +43,8 @@ object StorageProbe {
             } catch (e: ErrnoException) {
                 "• hardlink tidak ada (saat ekstrak disalin)"
             }
-            val (started, line) = execProbe(ctx, dir)
-            lines += line
+            val (started, extra) = execProbe(ctx, dir)
+            lines += extra
             usable = started
         } catch (e: Exception) {
             lines += "✘ ${e.message ?: e.javaClass.simpleName}"
@@ -59,10 +59,10 @@ object StorageProbe {
         return ProbeResult(usable, free, lines)
     }
 
-    /** Pair(bisa dimulai, keterangan). Lingkungan sama dengan sesi: diwarisi dari app, LD_LIBRARY_PATH ditimpa. */
-    private fun execProbe(ctx: Context, dir: File): Pair<Boolean, String> {
+    /** Pair(bisa dimulai, keterangan). Dua lingkungan: milik app (seperti sesi) dan bersih (seperti `env -i` di Termux). */
+    private fun execProbe(ctx: Context, dir: File): Pair<Boolean, List<String>> {
         val names = ctx.assets.list("proot")?.toList().orEmpty()
-        if ("proot" !in names) return true to "• uji proot dilewati (assets/proot kosong)"
+        if ("proot" !in names) return true to listOf("• uji proot dilewati (assets/proot kosong)")
         val pd = File(dir, "proot")
         pd.mkdirs()
         for (n in names) {
@@ -70,20 +70,31 @@ object StorageProbe {
             ctx.assets.open("proot/$n").use { i -> d.outputStream().use { o -> i.copyTo(o) } }
             Os.chmod(d.path, MODE_755)
         }
+        val app = runProot(pd, dir, "lingkungan app", false)
+        val clean = runProot(pd, dir, "lingkungan bersih", true)
+        return app.first to listOf(app.second, clean.second)
+    }
+
+    private fun runProot(pd: File, dir: File, label: String, clean: Boolean): Pair<Boolean, String> {
         val pb = ProcessBuilder(File(pd, "proot").path, "--version").redirectErrorStream(true).directory(dir)
+        if (clean) pb.environment().clear()
         pb.environment()["LD_LIBRARY_PATH"] = pd.path
         val p = try {
             pb.start()
         } catch (e: IOException) {
-            return false to "✘ proot tidak bisa dijalankan dari sini: ${e.message}"
+            return false to "✘ proot ($label) tidak bisa dijalankan: ${e.message}"
         }
         if (!p.waitFor(EXEC_TIMEOUT_S, TimeUnit.SECONDS)) {
             p.destroy()
-            return true to "• proot --version tidak selesai dalam ${EXEC_TIMEOUT_S}s"
+            return true to "• proot ($label) tidak selesai dalam ${EXEC_TIMEOUT_S}s"
         }
         val out = p.inputStream.bufferedReader().use { it.readText() }.trim().take(300)
         val code = p.exitValue()
-        val msg = if (code == 0) "✔ proot jalan: ${out.lineSequence().firstOrNull().orEmpty()}" else "✘ proot keluar kode $code: $out"
+        val msg = if (code == 0) {
+            "✔ proot ($label): ${out.lineSequence().firstOrNull().orEmpty()}"
+        } else {
+            "✘ proot ($label) kode $code: $out"
+        }
         return true to msg
     }
 }
