@@ -33,7 +33,7 @@ object ProotCommand {
         val inheritedLd = System.getenv("LD_LIBRARY_PATH")?.let { ":$it" } ?: ""
         val env = buildMap {
             put("PROOT_TMP_DIR", paths.tmpDir.path)
-            put("PROOT_LOADER", paths.prootLoader.path)
+            if (paths.prootLoader.isFile) put("PROOT_LOADER", paths.prootLoader.path)
             put("LD_LIBRARY_PATH", paths.prootDir.path + inheritedLd)
             put("TMPDIR", paths.tmpDir.path)
             if (config.prootNoSeccomp) put("PROOT_NO_SECCOMP", "1")

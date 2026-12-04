@@ -12,12 +12,16 @@ PROOT="$PREFIX/bin/proot"
 LOADER="$PREFIX/libexec/proot/loader"
 
 [ -f "$PROOT" ]  || { echo "proot tidak ditemukan di $PROOT"; exit 1; }
-[ -f "$LOADER" ] || { echo "loader tidak ditemukan di $LOADER"; exit 1; }
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
 cp -L "$PROOT" "$DEST/proot"
-cp -L "$LOADER" "$DEST/loader"
+if [ -f "$LOADER" ]; then
+  cp -L "$LOADER" "$DEST/loader"
+  echo "loader dibundel"
+else
+  echo "loader terpisah tidak ada di $LOADER (proot baru biasanya membawa loader di dalam dirinya; dilanjutkan tanpa loader)"
+fi
 
 readelf -d "$PROOT" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | while read -r lib; do
   if [ -e "$PREFIX/lib/$lib" ]; then

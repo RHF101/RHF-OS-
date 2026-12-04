@@ -27,14 +27,14 @@ class Bootstrap(
         if (paths.marker.isFile && paths.rootfs.isDirectory && paths.prootBin.isFile) return LinuxState.Ready
         val missing = ArrayList(config.missingForInstall())
         if (!hasBundledProot()) {
-            missing += "linux/assets/proot/proot + loader (jalankan scripts/fetch-proot-from-termux.sh)"
+            missing += "linux/assets/proot/proot (jalankan scripts/fetch-proot-from-termux.sh)"
         }
         return if (missing.isEmpty()) LinuxState.NeedsInstall else LinuxState.Gated(missing)
     }
 
     private fun hasBundledProot(): Boolean {
         val names = ctx.assets.list("proot")?.toSet().orEmpty()
-        return "proot" in names && "loader" in names
+        return "proot" in names
     }
 
     /** Dipanggil dari thread latar belakang. */
