@@ -16,16 +16,17 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import id.rhf.os.linux.Bootstrap
+import id.rhf.os.linux.InstallHub
 import id.rhf.os.linux.LinuxConfig
 import id.rhf.os.linux.LinuxState
 import id.rhf.os.services.RhfService
 import id.rhf.os.terminal.SessionHub
 import id.rhf.os.terminal.TerminalSession
-import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
@@ -35,15 +36,13 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var tabs: LinearLayout
     private lateinit var installButton: Button
+    private lateinit var bar: ProgressBar
 
     private var config: LinuxConfig? = null
     private var bootstrap: Bootstrap? = null
     private var currentId = -1
     private var renderPending = false
-    private var lastError: String? = null
-
-    @Volatile
-    private var installing = false
+    private var installRenderPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +51,7 @@ class MainActivity : Activity() {
             val text = assets.open("rootfs-config.json").bufferedReader().use { it.readText() }
             val cfg = LinuxConfig.parse(text)
             config = cfg
-            bootstrap = Bootstrap(applicationContext, cfg) { msg -> ui.post { appendStatus(msg) } }
+            bootstrap = Bootstrap(applicationContext, cfg, log = {})
         } catch (e: Exception) {
             setStatus("rootfs-config.json tidak bisa dibaca: ${e.message}")
         }
@@ -61,32 +60,47 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         SessionHub.onUpdate = { scheduleRender() }
+        InstallHub.onUpdate = { scheduleInstallUpdate() }
         refreshState()
     }
 
     override fun onPause() {
         SessionHub.onUpdate = null
+        InstallHub.onUpdate = null
         super.onPause()
     }
 
     private fun refreshState() {
         val b = bootstrap ?: return
         val cfg = config ?: return
-        if (installing) return
+        if (InstallHub.running.get()) {
+            renderInstall()
+            return
+        }
         when (val st = b.state()) {
             is LinuxState.Gated -> {
+                bar.visibility = View.GONE
                 installButton.visibility = View.GONE
                 input.isEnabled = false
                 setStatus("Terkunci. Belum tersedia:\n" + st.missing.joinToString("\n") { "  - $it" })
             }
             LinuxState.NeedsInstall -> {
+                bar.visibility = View.GONE
                 installButton.visibility = View.VISIBLE
+                installButton.isEnabled = true
+                installButton.text = if (b.resumable()) "Lanjutkan pasang Kali Linux" else "Pasang Kali Linux"
                 input.isEnabled = false
-                if (lastError == null) setStatus("Konfigurasi lengkap. Tekan tombol untuk memasang rootfs.")
+                if (InstallHub.hasHistory()) {
+                    renderInstall()
+                } else {
+                    setStatus("Konfigurasi lengkap. Tekan tombol untuk memasang rootfs.")
+                }
             }
             LinuxState.Ready -> {
+                bar.visibility = View.GONE
                 installButton.visibility = View.GONE
                 input.isEnabled = true
+                InstallHub.clear()
                 setStatus("")
                 if (SessionHub.sessions.isEmpty()) SessionHub.create(applicationContext, cfg)
                 ContextCompat.startForegroundService(this, Intent(this, RhfService::class.java))
@@ -96,28 +110,43 @@ class MainActivity : Activity() {
     }
 
     private fun startInstall() {
-        val b = bootstrap ?: return
-        if (installing) return
-        installing = true
-        lastError = null
+        if (bootstrap == null || InstallHub.running.get()) return
         installButton.isEnabled = false
-        setStatus("Memasang...")
-        thread(name = "rhf-bootstrap") {
-            try {
-                b.install()
-            } catch (t: Throwable) {
-                ui.post {
-                    lastError = t.message ?: t.javaClass.simpleName
-                    appendStatus("GAGAL: $lastError")
-                }
-            } finally {
-                installing = false
-                ui.post {
-                    installButton.isEnabled = true
-                    refreshState()
-                }
+        setStatus("Menyiapkan...")
+        ContextCompat.startForegroundService(
+            this,
+            Intent(this, RhfService::class.java).setAction(RhfService.ACTION_INSTALL),
+        )
+    }
+
+    private fun scheduleInstallUpdate() {
+        ui.post {
+            if (installRenderPending) return@post
+            installRenderPending = true
+            ui.postDelayed({
+                installRenderPending = false
+                if (InstallHub.running.get()) renderInstall() else refreshState()
+            }, 100)
+        }
+    }
+
+    private fun renderInstall() {
+        val running = InstallHub.running.get()
+        val p = InstallHub.progress
+        val text = buildString {
+            append(InstallHub.linesText())
+            if (running && p != null && p.percent != null) {
+                if (isNotEmpty()) append('\n')
+                append("    ").append(p.notifText())
             }
         }
+        setStatus(if (text.isEmpty()) "Menyiapkan..." else text)
+        bar.visibility = if (running) View.VISIBLE else View.GONE
+        val pct = p?.percent
+        bar.isIndeterminate = pct == null
+        if (pct != null) bar.progress = pct
+        if (running) installButton.visibility = View.VISIBLE
+        installButton.isEnabled = !running
     }
 
     private fun current(): TerminalSession? = SessionHub.sessions.firstOrNull { it.id == currentId }
@@ -170,10 +199,6 @@ class MainActivity : Activity() {
         status.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun appendStatus(line: String) {
-        setStatus(if (status.text.isEmpty()) line else status.text.toString() + "\n" + line)
-    }
-
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
@@ -196,6 +221,10 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         installButton = button("Pasang Kali Linux") { startInstall() }.apply { visibility = View.GONE }
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+        }
         tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val tabScroll = HorizontalScrollView(this).apply { addView(tabs) }
         output = TextView(this).apply {
@@ -230,6 +259,7 @@ class MainActivity : Activity() {
             addView(sendButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         root.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(installButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(tabScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))

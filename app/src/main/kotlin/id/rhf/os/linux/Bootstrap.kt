@@ -9,7 +9,10 @@ import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
@@ -19,6 +22,8 @@ class Bootstrap(
     context: Context,
     private val config: LinuxConfig,
     private val log: (String) -> Unit,
+    private val onProgress: (InstallProgress) -> Unit = {},
+    private val isCancelled: () -> Boolean = { false },
 ) {
     private val ctx = context.applicationContext
     private val paths = LinuxPaths(ctx)
@@ -32,27 +37,45 @@ class Bootstrap(
         return if (missing.isEmpty()) LinuxState.NeedsInstall else LinuxState.Gated(missing)
     }
 
+    /** True bila ada unduhan sebagian yang bisa dilanjutkan. */
+    fun resumable(): Boolean = paths.download.isFile && paths.download.length() > 0L && paths.downloadMeta.isFile
+
     private fun hasBundledProot(): Boolean {
         val names = ctx.assets.list("proot")?.toSet().orEmpty()
         return "proot" in names
+    }
+
+    private fun stage(n: Int, label: String) {
+        log("[$n/$TOTAL_STAGES] $label")
+        onProgress(InstallProgress(n, label))
+    }
+
+    private fun checkCancelled() {
+        if (isCancelled()) throw IOException("dibatalkan")
     }
 
     /** Dipanggil dari thread latar belakang. */
     fun install() {
         val st = state()
         if (st is LinuxState.Gated) throw IllegalStateException("terkunci: ${st.missing.joinToString("; ")}")
+        if (st is LinuxState.Ready) {
+            log("sudah terpasang, tidak ada yang dikerjakan")
+            return
+        }
         val url = checkNotNull(config.rootfsUrl)
         val sha = checkNotNull(config.rootfsSha256)
         paths.base.mkdirs()
         paths.tmpDir.mkdirs()
 
-        log("[1/5] memasang proot dari assets")
+        stage(1, "memasang proot dari assets")
         installProot()
 
-        log("[2/5] mengunduh rootfs")
+        checkCancelled()
+        stage(2, if (resumable()) "melanjutkan unduhan rootfs" else "mengunduh rootfs")
         download(url, sha, paths.download)
 
-        log("[3/5] mengekstrak rootfs (bisa beberapa menit)")
+        checkCancelled()
+        stage(3, "mengekstrak rootfs")
         SafeDelete.recursive(paths.rootfsTmp)
         try {
             extract(paths.download, paths.rootfsTmp)
@@ -63,9 +86,10 @@ class Bootstrap(
         SafeDelete.recursive(paths.rootfs)
         if (!paths.rootfsTmp.renameTo(paths.rootfs)) throw IOException("gagal memindahkan rootfs ke lokasi akhir")
 
-        log("[4/5] konfigurasi dasar")
+        stage(4, "konfigurasi dasar")
         configureGuest()
         paths.download.delete()
+        paths.downloadMeta.delete()
         paths.marker.writeText(
             JSONObject()
                 .put("installed_at_ms", System.currentTimeMillis())
@@ -73,7 +97,7 @@ class Bootstrap(
                 .put("rootfs_sha256", sha)
                 .toString(),
         )
-        log("[5/5] selesai")
+        stage(5, "selesai")
     }
 
     private fun installProot() {
@@ -86,44 +110,186 @@ class Bootstrap(
         }
     }
 
+    // ---- unduh yang bisa dilanjutkan ----
+
     private fun download(url: String, expectedSha: String, dest: File) {
-        val md = MessageDigest.getInstance("SHA-256")
+        var attempt = 0
+        while (true) {
+            try {
+                downloadOnce(url, dest)
+                break
+            } catch (e: IOException) {
+                if (isCancelled()) throw e
+                attempt++
+                if (attempt > MAX_RETRY) throw e
+                log("    putus (${e.message}); lanjut otomatis $attempt/$MAX_RETRY dalam 3 detik")
+                repeat(30) {
+                    checkCancelled()
+                    Thread.sleep(100)
+                }
+            }
+        }
+        verifySha(dest, expectedSha)
+    }
+
+    private fun readMeta(): JSONObject? = try {
+        if (paths.downloadMeta.isFile) JSONObject(paths.downloadMeta.readText()) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun saveMeta(url: String, etag: String?, lastModified: String?, total: Long) {
+        paths.downloadMeta.writeText(
+            JSONObject()
+                .put("url", url)
+                .put("etag", etag ?: "")
+                .put("last_modified", lastModified ?: "")
+                .put("total", total)
+                .toString(),
+        )
+    }
+
+    private fun resetDownload(dest: File) {
+        dest.delete()
+        paths.downloadMeta.delete()
+    }
+
+    private fun downloadOnce(url: String, dest: File) {
+        var meta = readMeta()
+        if (meta == null || meta.optString("url") != url) {
+            resetDownload(dest)
+            meta = null
+        }
+        var have = if (dest.isFile) dest.length() else 0L
+        val knownTotal = meta?.optLong("total", -1L) ?: -1L
+        if (have > 0L && knownTotal > 0L) {
+            if (have == knownTotal) {
+                onProgress(InstallProgress(2, "unduhan sudah lengkap", have, knownTotal))
+                return
+            }
+            if (have > knownTotal) {
+                resetDownload(dest)
+                meta = null
+                have = 0L
+            }
+        }
+        val validator = meta?.optString("etag").orEmpty().ifEmpty { meta?.optString("last_modified").orEmpty() }
+        if (have > 0L && validator.isEmpty()) {
+            // Tanpa validator versi, melanjutkan bisa mencampur dua berkas berbeda.
+            resetDownload(dest)
+            have = 0L
+        }
+
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         conn.instanceFollowRedirects = true
+        conn.setRequestProperty("Accept-Encoding", "identity")
+        if (have > 0L) {
+            conn.setRequestProperty("Range", "bytes=$have-")
+            conn.setRequestProperty("If-Range", validator)
+        }
         try {
             val code = conn.responseCode
-            if (code != 200) throw IOException("HTTP $code dari $url")
-            val total = conn.contentLengthLong
-            var done = 0L
-            var nextLog = 0L
+            var append = false
+            var total = knownTotal
+            when (code) {
+                206 -> {
+                    val cr = conn.getHeaderField("Content-Range")
+                    val start = ProgressMath.contentRangeStart(cr)
+                    if (have == 0L || start != have) throw IOException("Content-Range tidak cocok: $cr")
+                    append = true
+                    ProgressMath.contentRangeTotal(cr)?.let { total = it }
+                    log("    melanjutkan dari ${ProgressMath.mb(have)} MB")
+                }
+                200 -> {
+                    if (have > 0L) log("    server mengirim ulang dari awal (berkas berubah atau Range diabaikan)")
+                    have = 0L
+                    total = conn.contentLengthLong
+                    saveMeta(url, conn.getHeaderField("ETag"), conn.getHeaderField("Last-Modified"), total)
+                }
+                416 -> {
+                    resetDownload(dest)
+                    throw IOException("server menolak rentang; unduhan diulang dari awal")
+                }
+                else -> throw IOException("HTTP $code dari $url")
+            }
+            var done = have
+            var lastEmit = -EMIT_STEP
+            val buf = ByteArray(64 * 1024)
             conn.inputStream.use { ins ->
-                dest.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
+                FileOutputStream(dest, append).use { out ->
                     while (true) {
+                        checkCancelled()
                         val n = ins.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        md.update(buf, 0, n)
                         done += n
-                        if (done >= nextLog) {
-                            log("    unduh ${done / 1_048_576} MB" + if (total > 0) " / ${total / 1_048_576} MB" else "")
-                            nextLog = done + 8L * 1_048_576
+                        if (done - lastEmit >= EMIT_STEP) {
+                            onProgress(InstallProgress(2, "mengunduh rootfs", done, total))
+                            lastEmit = done
                         }
                     }
                 }
             }
-            if (total >= 0 && done != total) throw IOException("unduhan terpotong: $done dari $total byte")
+            onProgress(InstallProgress(2, "mengunduh rootfs", done, total))
+            if (total > 0L && done != total) throw IOException("unduhan terpotong: $done dari $total byte")
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun verifySha(file: File, expected: String) {
+        val md = MessageDigest.getInstance("SHA-256")
+        val total = file.length()
+        var done = 0L
+        var last = 0L
+        val buf = ByteArray(64 * 1024)
+        file.inputStream().use { ins ->
+            while (true) {
+                checkCancelled()
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+                done += n
+                if (done - last >= 2L * 1_048_576L) {
+                    onProgress(InstallProgress(2, "memeriksa sha256", done, total))
+                    last = done
+                }
+            }
+        }
         val actual = md.digest().joinToString("") { "%02x".format(it) }
-        if (actual != expectedSha) {
-            dest.delete()
-            throw IOException("sha256 tidak cocok. diharapkan=$expectedSha aktual=$actual")
+        if (actual != expected) {
+            resetDownload(file)
+            throw IOException("sha256 tidak cocok. diharapkan=$expected aktual=$actual")
         }
         log("    sha256 cocok")
+    }
+
+    // ---- ekstrak ----
+
+    private class ProgressInputStream(
+        ins: InputStream,
+        private val onBytes: (Long) -> Unit,
+    ) : FilterInputStream(ins) {
+        private var count = 0L
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b >= 0) bump(1)
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) bump(n.toLong())
+            return n
+        }
+
+        private fun bump(n: Long) {
+            count += n
+            onBytes(count)
+        }
     }
 
     private fun extract(archive: File, dest: File) {
@@ -133,9 +299,19 @@ class Bootstrap(
         var strip: String? = null
         var count = 0
         var skipped = 0
+        val archiveSize = archive.length()
+        var lastEmit = -EMIT_STEP
+
+        val counting = ProgressInputStream(archive.inputStream()) { read ->
+            checkCancelled()
+            if (read - lastEmit >= EMIT_STEP) {
+                onProgress(InstallProgress(3, "mengekstrak rootfs", read, archiveSize))
+                lastEmit = read
+            }
+        }
 
         TarArchiveInputStream(
-            XZCompressorInputStream(BufferedInputStream(archive.inputStream(), 1 shl 16)),
+            XZCompressorInputStream(BufferedInputStream(counting, 1 shl 16)),
         ).use { tar ->
             while (true) {
                 val e = (tar.nextEntry as TarArchiveEntry?) ?: break
@@ -222,6 +398,8 @@ class Bootstrap(
     private companion object {
         const val MODE_755 = 493 // 0755
         const val MODE_1777 = 1023 // 01777
+        const val MAX_RETRY = 8
+        const val EMIT_STEP = 256L * 1024L
         val KNOWN_TOP = setOf(
             "bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "mnt", "opt",
             "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var",
