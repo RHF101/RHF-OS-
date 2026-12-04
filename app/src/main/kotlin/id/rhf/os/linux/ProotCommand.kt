@@ -30,11 +30,12 @@ object ProotCommand {
             "-w", "/root",
         ) + inner
 
-        val inheritedLd = System.getenv("LD_LIBRARY_PATH")?.let { ":$it" } ?: ""
         val env = buildMap {
             put("PROOT_TMP_DIR", paths.tmpDir.path)
             if (paths.prootLoader.isFile) put("PROOT_LOADER", paths.prootLoader.path)
-            put("LD_LIBRARY_PATH", paths.prootDir.path + inheritedLd)
+            // Hanya folder proot. LD_LIBRARY_PATH bawaan proses app tidak diwariskan: di perangkat ini
+            // proot dari Termux gagal link (libandroidicu.so) dengan lingkungan itu; di Termux dengan env -i jalan.
+            put("LD_LIBRARY_PATH", paths.prootDir.path)
             put("TMPDIR", paths.tmpDir.path)
             if (config.prootNoSeccomp) put("PROOT_NO_SECCOMP", "1")
         }
