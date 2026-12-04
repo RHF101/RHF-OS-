@@ -24,6 +24,7 @@ import id.rhf.os.linux.Bootstrap
 import id.rhf.os.linux.InstallHub
 import id.rhf.os.linux.LinuxConfig
 import id.rhf.os.linux.LinuxState
+import id.rhf.os.linux.StoragePrompt
 import id.rhf.os.services.RhfService
 import id.rhf.os.terminal.SessionHub
 import id.rhf.os.terminal.TerminalSession
@@ -220,7 +221,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             visibility = View.GONE
         }
-        installButton = button("Pasang Kali Linux") { startInstall() }.apply { visibility = View.GONE }
+        installButton = button("Pasang Kali Linux") { StoragePrompt.show(this) { startInstall() } }.apply { visibility = View.GONE }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE

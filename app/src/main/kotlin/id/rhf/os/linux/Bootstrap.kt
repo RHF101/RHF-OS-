@@ -65,6 +65,7 @@ class Bootstrap(
         val url = checkNotNull(config.rootfsUrl)
         val sha = checkNotNull(config.rootfsSha256)
         paths.base.mkdirs()
+        paths.dataBase.mkdirs()
         paths.tmpDir.mkdirs()
 
         stage(1, "memasang proot dari assets")
