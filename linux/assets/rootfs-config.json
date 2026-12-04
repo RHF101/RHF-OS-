@@ -1,8 +1,8 @@
 {
   "_note": "null = BELUM DIISI. Isi lewat scripts/set-rootfs.sh. Jangan diisi tebakan.",
-  "rootfs_url": null,
-  "rootfs_sha256": null,
-  "rootfs_provenance": "belum diisi",
+  "rootfs_url": "https://kali.download/nethunter-images/current/rootfs/kali-nethunter-rootfs-minimal-arm64.tar.xz",
+  "rootfs_sha256": "96aeced81a857a987715a14417af05c2934e3e19052d6151c398a1c215448b60",
+  "rootfs_provenance": "diisi manual lewat scripts/set-rootfs.sh",
   "proot_no_seccomp": true,
   "proot_no_seccomp_provenance": "asumsi: umum dipakai di Termux pada Android 10+, belum diverifikasi di perangkat ini"
 }
