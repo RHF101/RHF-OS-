@@ -49,10 +49,15 @@ object StorageProbe {
             } catch (e: ErrnoException) {
                 "• hardlink tidak ada (saat ekstrak disalin)"
             }
-            val exec = execProbe(ctx, dir)
-            lines += exec.lines
-            variant = exec.variant
-            usable = variant != null
+            if (root.path == ctx.applicationContext.filesDir.path) {
+                val exec = execProbe(ctx, dir)
+                lines += exec.lines
+                variant = exec.variant
+                usable = variant != null
+            } else {
+                lines += "• proot dijalankan dari tempat app, bukan dari sini"
+                usable = true
+            }
         } catch (e: Exception) {
             lines += "✘ ${e.message ?: e.javaClass.simpleName}"
             usable = false

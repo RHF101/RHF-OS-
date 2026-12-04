@@ -25,6 +25,17 @@ class ProbeTextTest {
     }
 
     @Test
+    fun shortNamesMissingSymbol() {
+        val out = "CANNOT LINK EXECUTABLE \"/x/proot\": cannot locate symbol \"libandroid_shmat\" referenced by \"/x/proot\"..."
+        assertEquals("symbol libandroid_shmat tidak ditemukan", ProbeText.short(out))
+    }
+
+    @Test
+    fun shortKeepsReasonAfterPath() {
+        assertEquals("sebab lain", ProbeText.short("CANNOT LINK EXECUTABLE \"/x/proot\": sebab lain"))
+    }
+
+    @Test
     fun shortCutsLongFirstLine() {
         assertEquals(83, ProbeText.short("a".repeat(200)).length)
     }

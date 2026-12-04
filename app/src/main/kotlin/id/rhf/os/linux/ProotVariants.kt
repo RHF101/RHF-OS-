@@ -10,8 +10,8 @@ object ProotVariants {
     private const val MODE_755 = 493
 
     val ALL = listOf(
-        ProotVariant("stub", "proot stub", null),
         ProotVariant("asli", "proot asli", "proot-alt"),
+        ProotVariant("stub", "proot stub", null),
     )
 
     fun byId(id: String?): ProotVariant = ALL.firstOrNull { it.id == id } ?: ALL.first()
